@@ -94,28 +94,33 @@ pipeline {
         stage('Health Check') {
             steps {
                 powershell '''
-                    $ports = @(8080, 8081, 8082)
+                    $ErrorActionPreference = "Continue"
 
-                    foreach ($port in $ports) {
+                    foreach ($port in @(8080, 8081, 8082)) {
                         $healthy = $false
+                        $url = "http://127.0.0.1:$port/actuator/health"
 
                         for ($i = 0; $i -lt 30; $i++) {
-                            try {
-                                $response = Invoke-RestMethod `
-                                    -Uri "http://localhost:$port/actuator/health" `
-                                    -TimeoutSec 5 `
-                                    -ErrorAction Stop
+                            $result = curl.exe -q --noproxy "*" --silent --show-error --fail --max-time 5 $url 2>&1
+                            $exitCode = $LASTEXITCODE
 
-                                if ($response.status -eq "UP") {
-                                    Write-Host "Service $port is UP"
-                                    $healthy = $true
-                                    break
+                            if ($exitCode -eq 0) {
+                                try {
+                                    $health = $result | ConvertFrom-Json -ErrorAction Stop
+
+                                    if ($health.status -eq "UP") {
+                                        Write-Host "Service $port is UP"
+                                        $healthy = $true
+                                        break
+                                    }
+                                } catch {
+                                    Write-Host $_.Exception.Message
                                 }
                             }
-                            catch {
-                                Write-Host "Waiting for service $port"
-                            }
 
+                            Write-Host "curl exit code: $exitCode"
+                            Write-Host ($result -join ' ')
+                            Write-Host "Waiting for service $port"
                             Start-Sleep -Seconds 5
                         }
 
@@ -123,6 +128,8 @@ pipeline {
                             throw "Service $port failed health check"
                         }
                     }
+
+                    Write-Host "All services are UP"
                 '''
             }
         }
